@@ -20,14 +20,18 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Gradle
+        uses: gradle/gradle-build-action@v3
+        with:
+          gradle-version: "8.9"
+
       - name: Extract project
         run: |
-          mkdir -p /tmp/halain
+          mkdir -p /tmp/halain/extract
           FOUND=0
           for f in ./*.zip; do
             [ -f "$f" ] || continue
-            mkdir -p /tmp/halain/extract
-            unzip -q "$f" -d /tmp/halain/extract
+            unzip -oq "$f" -d /tmp/halain/extract
             if find /tmp/halain/extract -name settings.gradle.kts | grep -q .; then
               FOUND=1
               break
@@ -40,12 +44,33 @@ jobs:
           PROJECT_DIR=$(dirname "$(find /tmp/halain/extract -name settings.gradle.kts | head -1)")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Build APK
+      - name: Fix Java and Kotlin versions
         run: |
-          gradle -p "$PROJECT_DIR" :app:assembleDebug
+          python3 - "$PROJECT_DIR/app/build.gradle.kts" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          s = s.replace(
+              '    defaultConfig {',
+              '''    compileOptions {
+              sourceCompatibility = JavaVersion.VERSION_17
+              targetCompatibility = JavaVersion.VERSION_17
+          }
+          kotlinOptions {
+              jvmTarget = "17"
+          }
+          defaultConfig {'''
+          )
+          p.write_text(s)
+          PY
+
+      - name: Build APK
+        run: gradle -p "$PROJECT_DIR" :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Halain-APK
-          path: /tmp/halain/extract/**/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
